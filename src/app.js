@@ -7,7 +7,9 @@ const runButton = $("#run");
 const status = $("#status");
 const output = $("#output");
 
-function show(value) { output.textContent = JSON.stringify(value, null, 2); }
+function show(value) {
+  output.textContent = JSON.stringify(value, null, 2);
+}
 
 function updateNetwork() {
   $("#network").textContent = navigator.onLine ? "Network: online" : "Network: offline";
@@ -39,40 +41,55 @@ runButton.addEventListener("click", async () => {
     status.textContent = "Choose a file first.";
     return;
   }
+
   runButton.disabled = true;
   status.textContent = "Inspecting locally…";
+
   try {
-    const bytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+    // Read the first 1 MiB so executable headers located beyond the first few KB can be inspected.
+    const bytes = new Uint8Array(await file.slice(0, 1024 * 1024).arrayBuffer());
     const detected = detectFile(bytes, file.name);
     $("#format").textContent = detected.format;
+
+    const report = {
+      filename: file.name,
+      size: file.size,
+      detected,
+      architectureDetection: {
+        result: detected.architecture,
+        architectures: detected.architectures,
+        confidence: detected.confidence,
+        evidence: detected.evidence
+      },
+      executionNote: "Architecture detection identifies the target format/CPU. It does not mean this file can run on iPhone or iPad."
+    };
 
     if (detected.kind === "wasm") {
       status.textContent = "Running restricted WebAssembly engine…";
       const result = await runWasmFile(file, 2500);
       show({
-        filename:file.name,
-        size:file.size,
-        detected,
-        selectedEngine:"Browser WebAssembly worker",
+        ...report,
+        selectedEngine: "Browser WebAssembly worker",
         result,
-        fallback:result.success ? null :
+        fallback: result.success ? null :
           "WASM failed or requires imports. No native execution backend is installed in Offline Edition."
       });
       status.textContent = result.success ? "WebAssembly completed." : "WebAssembly could not run this module.";
     } else {
       const fallback = {
-        pe:"Windows EXE detected or suspected. Offline Edition does not provide a Windows emulator.",
-        "unknown-exe":"EXE extension found but PE signature was not confirmed.",
-        dmg:"DMG files are disk images. Inspecting/mounting them requires a compatible disk-image implementation; native macOS execution is not available in iOS Safari.",
-        macho:"Mach-O application binary identified. iOS Safari cannot launch it as a native macOS application.",
-        elf:"ELF binary identified. A compatible Linux emulator/runtime would be required.",
-        msi:"Windows installer candidate. A Windows environment is required.",
-        app:"App bundle candidate. A compatible macOS environment is required.",
-        zip:"Archive detected by extension only. Archive extraction is not included in this build.",
-        unknown:"No supported executable signature was recognized."
+        pe: "Windows EXE detected or suspected. Architecture is reported, but Offline Edition does not provide a Windows emulator.",
+        "unknown-exe": "EXE extension found but PE signature was not confirmed.",
+        dmg: "DMG disk image candidate detected. The architecture of applications inside it is not inspected by this build.",
+        macho: "Mach-O application binary identified. iOS Safari cannot launch it as a native macOS application.",
+        elf: "ELF binary identified. A compatible Linux emulator/runtime would be required.",
+        msi: "Windows installer candidate. A Windows environment is required.",
+        app: "Apple application bundle candidate. Its contained executable architecture has not been inspected.",
+        zip: "Archive detected by extension only. Archive extraction is not included in this build.",
+        unknown: "No supported executable signature was recognized."
       }[detected.kind] || "No local execution backend supports this format.";
-      show({filename:file.name,size:file.size,detected,selectedEngine:null,success:false,fallback});
-      status.textContent = "Inspection complete; no compatible local engine.";
+
+      show({...report, selectedEngine:null, success:false, fallback});
+      status.textContent = `Inspection complete · architecture confidence: ${detected.confidence}.`;
     }
   } catch (error) {
     status.textContent = "Inspection error.";
